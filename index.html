@@ -1,0 +1,1360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fast Batch PDF Compressor + Side PDF Preview</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <style>
+    :root {
+      --bg: #eef2f7;
+      --card-bg: #ffffff;
+      --text-main: #0f172a;
+      --text-muted: #64748b;
+      --border: #e2e8f0;
+      --primary: #2563eb;
+      --primary-hover: #1d4ed8;
+      --soft-bg: #f8fafc;
+      --danger: #ef4444;
+      --success: #16a34a;
+      --success-hover: #15803d;
+    }
+
+    * {
+      box-sizing: border-box;
+      font-family: "Segoe UI", Arial, sans-serif;
+    }
+
+    body {
+      margin: 0;
+      background: linear-gradient(135deg, #eef2f7 0%, #e2e8f0 100%);
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      min-height: 100vh;
+      padding: 28px 16px;
+      color: var(--text-main);
+    }
+
+    .container {
+      width: 100%;
+      max-width: 1380px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .workspace-split {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+
+    .workspace-split.has-viewer {
+      grid-template-columns: minmax(0, 1.05fr) minmax(380px, 0.95fr);
+    }
+
+    @media (max-width: 1024px) {
+      .workspace-split.has-viewer {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    .left-column {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      min-width: 0;
+    }
+
+    .side-viewer-panel {
+      display: none;
+      position: sticky;
+      top: 20px;
+      background: var(--card-bg);
+      border: 1px solid #dbe4ee;
+      border-radius: 20px;
+      padding: 18px;
+      box-shadow:
+        0 20px 40px -15px rgba(15, 23, 42, 0.14),
+        0 4px 12px -2px rgba(15, 23, 42, 0.05);
+      overflow: hidden;
+    }
+
+    .side-viewer-panel.active {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .side-viewer-panel::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 5px;
+      background: linear-gradient(90deg, #2563eb, #06b6d4);
+    }
+
+    .viewer-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      padding-top: 4px;
+    }
+
+    .viewer-title-wrap {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .viewer-badge {
+      display: inline-block;
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--primary);
+      background: #eff6ff;
+      border: 1px solid #dbeafe;
+      padding: 2px 8px;
+      border-radius: 999px;
+      margin-bottom: 4px;
+    }
+
+    .viewer-badge.compressed-mode {
+      color: #15803d;
+      background: #dcfce7;
+      border-color: #86efac;
+    }
+
+    .viewer-file-name {
+      margin: 0;
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--text-main);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .viewer-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+
+    .viewer-switch-btn {
+      background: #f1f5f9;
+      color: #334155;
+      border: 1px solid #cbd5e1;
+      border-radius: 9px;
+      padding: 6px 10px;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .viewer-switch-btn.active {
+      background: #2563eb;
+      border-color: #2563eb;
+      color: #ffffff;
+    }
+
+    .viewer-switch-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .viewer-close-btn {
+      background: #fff1f2;
+      color: #e11d48;
+      border: 1px solid #fecdd3;
+      border-radius: 9px;
+      padding: 6px 11px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .viewer-close-btn:hover {
+      background: #ffe4e6;
+    }
+
+    .viewer-frame-wrap {
+      width: 100%;
+      height: 72vh;
+      min-height: 460px;
+      border: 1px solid #cbd5e1;
+      border-radius: 14px;
+      overflow: hidden;
+      background: #f1f5f9;
+    }
+
+    .viewer-frame {
+      width: 100%;
+      height: 100%;
+      border: none;
+      display: block;
+      background: #ffffff;
+    }
+
+    .main-card {
+      position: relative;
+      background: var(--card-bg);
+      width: 100%;
+      padding: 28px;
+      border-radius: 20px;
+      border: 1px solid rgba(226, 232, 240, 0.9);
+      box-shadow:
+        0 20px 40px -15px rgba(15, 23, 42, 0.12),
+        0 4px 12px -2px rgba(15, 23, 42, 0.05);
+      overflow: hidden;
+    }
+
+    .main-card::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 5px;
+      background: linear-gradient(90deg, #2563eb, #06b6d4);
+    }
+
+    .badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      text-transform: uppercase;
+      color: var(--primary);
+      background: #eff6ff;
+      border: 1px solid #dbeafe;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+
+    h2 {
+      margin: 0 0 18px;
+      font-size: 23px;
+      font-weight: 700;
+      color: var(--text-main);
+    }
+
+    .field {
+      margin-bottom: 16px;
+    }
+
+    label.field-label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 7px;
+      color: #334155;
+    }
+
+    .dropzone {
+      position: relative;
+      border: 2px dashed #93c5fd;
+      border-radius: 14px;
+      background: linear-gradient(145deg, #f8fafc 0%, #eff6ff 100%);
+      padding: 22px 16px;
+      text-align: center;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .dropzone:hover {
+      border-color: var(--primary);
+      background: #eff6ff;
+    }
+
+    .dropzone.drag-over {
+      border-color: var(--primary);
+      background: #dbeafe;
+      transform: scale(1.01);
+      box-shadow: 0 10px 24px -10px rgba(37, 99, 235, 0.35);
+    }
+
+    .dropzone input[type="file"] {
+      display: none;
+    }
+
+    .dropzone-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--text-main);
+      margin: 0;
+    }
+
+    .dropzone-tag {
+      display: inline-block;
+      margin-top: 9px;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--primary);
+      background: #ffffff;
+      border: 1px solid #bfdbfe;
+      padding: 3px 10px;
+      border-radius: 999px;
+    }
+
+    select {
+      width: 100%;
+      padding: 11px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 14px;
+      background: var(--soft-bg);
+      color: var(--text-main);
+      transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+    }
+
+    select:focus {
+      outline: none;
+      background: #ffffff;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+    }
+
+    .controls-grid {
+      display: grid;
+      grid-template-columns: 1.35fr 0.85fr;
+      gap: 14px;
+      align-items: center;
+      margin-bottom: 18px;
+    }
+
+    @media (max-width: 640px) {
+      .controls-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      color: #334155;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--soft-bg);
+      border: 1px solid var(--border);
+      cursor: pointer;
+      min-height: 44px;
+    }
+
+    .checkbox-row input {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--primary);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .batch-actions {
+      display: grid;
+      grid-template-columns: 1.4fr 1.3fr 0.9fr;
+      gap: 10px;
+    }
+
+    @media (max-width: 760px) {
+      .batch-actions {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    button.primary-btn {
+      width: 100%;
+      padding: 13px 14px;
+      border: none;
+      border-radius: 11px;
+      background: linear-gradient(135deg, var(--primary), #1d4ed8);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 8px 18px -6px rgba(37, 99, 235, 0.45);
+      transition: transform 0.15s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+    }
+
+    button.primary-btn:hover:not(:disabled) {
+      transform: translateY(-1px);
+      box-shadow: 0 12px 22px -6px rgba(37, 99, 235, 0.55);
+    }
+
+    button.all-pdf-btn {
+      width: 100%;
+      padding: 13px 14px;
+      border: none;
+      border-radius: 11px;
+      background: linear-gradient(135deg, #16a34a, #15803d);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 8px 18px -6px rgba(22, 163, 74, 0.45);
+      transition: transform 0.15s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+    }
+
+    button.all-pdf-btn:hover:not(:disabled) {
+      transform: translateY(-1px);
+      box-shadow: 0 12px 22px -6px rgba(22, 163, 74, 0.55);
+    }
+
+    button.zip-btn {
+      width: 100%;
+      padding: 13px 14px;
+      border: none;
+      border-radius: 11px;
+      background: #475569;
+      color: #fff;
+      font-size: 13.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.15s ease, background 0.2s ease, opacity 0.2s ease;
+    }
+
+    button.zip-btn:hover:not(:disabled) {
+      background: #334155;
+      transform: translateY(-1px);
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+      box-shadow: none;
+    }
+
+    .progress-wrap {
+      margin-top: 16px;
+      height: 8px;
+      width: 100%;
+      background: #e2e8f0;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #2563eb, #06b6d4);
+      transition: width 0.2s ease;
+    }
+
+    .summary-bar {
+      margin-top: 12px;
+      font-size: 13px;
+      color: #334155;
+      font-weight: 600;
+    }
+
+    .pdf-hero-list {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .pdf-hero-card {
+      position: relative;
+      background: linear-gradient(155deg, #ffffff 0%, #f8fafc 100%);
+      border: 1px solid #dbe4ee;
+      border-left: 5px solid #2563eb;
+      border-radius: 22px;
+      padding: 20px 22px;
+      box-shadow:
+        0 14px 30px -14px rgba(15, 23, 42, 0.12),
+        0 4px 10px -4px rgba(15, 23, 42, 0.04);
+      transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+      overflow: hidden;
+    }
+
+    .pdf-hero-card.viewing-active {
+      border-color: #2563eb;
+      border-left-color: #2563eb;
+      box-shadow:
+        0 0 0 3px rgba(37, 99, 235, 0.16),
+        0 18px 34px -14px rgba(37, 99, 235, 0.22);
+    }
+
+    .pdf-hero-card:hover {
+      transform: translateY(-3px);
+      border-color: #cbd5e1;
+      box-shadow:
+        0 22px 38px -14px rgba(15, 23, 42, 0.17),
+        0 8px 16px -6px rgba(15, 23, 42, 0.06);
+    }
+
+    .pdf-hero-card.status-done {
+      border-color: #bbf7d0;
+      border-left-color: #16a34a;
+      background: linear-gradient(155deg, #ffffff 0%, #f0fdf4 100%);
+    }
+
+    .pdf-hero-card.status-error {
+      border-color: #fecaca;
+      border-left-color: #ef4444;
+      background: linear-gradient(155deg, #ffffff 0%, #fef2f2 100%);
+    }
+
+    .pdf-hero-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .pdf-hero-info {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      min-width: 240px;
+      flex: 1;
+    }
+
+    .pdf-icon {
+      width: 58px;
+      height: 58px;
+      border-radius: 17px;
+      background: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%);
+      color: #ffffff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 14px;
+      letter-spacing: 0.6px;
+      flex-shrink: 0;
+      box-shadow: 0 10px 20px -6px rgba(37, 99, 235, 0.45);
+    }
+
+    .pdf-hero-card.status-done .pdf-icon {
+      background: linear-gradient(135deg, #16a34a 0%, #10b981 100%);
+      box-shadow: 0 10px 20px -6px rgba(22, 163, 74, 0.42);
+    }
+
+    .pdf-hero-card.status-error .pdf-icon {
+      background: linear-gradient(135deg, #ef4444 0%, #f97316 100%);
+      box-shadow: 0 10px 20px -6px rgba(239, 68, 68, 0.42);
+    }
+
+    .pdf-icon span {
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.8px;
+      opacity: 0.92;
+      margin-top: 2px;
+    }
+
+    .pdf-title {
+      font-size: 16.5px;
+      font-weight: 700;
+      color: var(--text-main);
+      margin: 0 0 9px;
+      word-break: break-word;
+      line-height: 1.35;
+    }
+
+    .pdf-meta-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-muted);
+      align-items: center;
+    }
+
+    .pill {
+      background: #f1f5f9;
+      border: 1px solid #e2e8f0;
+      padding: 4px 11px;
+      border-radius: 999px;
+      font-weight: 600;
+      color: #334155;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .pill.saved-badge {
+      background: #ecfdf5;
+      border-color: #6ee7b7;
+      color: #047857;
+      font-weight: 700;
+    }
+
+    .pill.done {
+      background: #dcfce7;
+      border-color: #86efac;
+      color: #15803d;
+    }
+
+    .pill.working {
+      background: #fef3c7;
+      border-color: #fde68a;
+      color: #b45309;
+    }
+
+    .pill.error {
+      background: #fee2e2;
+      border-color: #fca5a5;
+      color: #b91c1c;
+    }
+
+    .pdf-side-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .btn-view-pdf {
+      background: #ffffff;
+      color: #0f172a;
+      border: 1px solid #cbd5e1;
+      border-radius: 11px;
+      padding: 9px 13px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+      transition: all 0.15s ease;
+    }
+
+    .btn-view-pdf:hover:not(:disabled) {
+      background: #f1f5f9;
+      border-color: #94a3b8;
+      transform: translateY(-1px);
+    }
+
+    .btn-single-compress {
+      background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+      color: #1d4ed8;
+      border: 1px solid #93c5fd;
+      border-radius: 11px;
+      padding: 9px 14px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .btn-single-compress:hover:not(:disabled) {
+      background: linear-gradient(135deg, #dbeafe 0%, #bfdbfe 100%);
+      transform: translateY(-1px);
+    }
+
+    .btn-download-pdf {
+      background: linear-gradient(135deg, #16a34a, #15803d);
+      color: #ffffff;
+      border: none;
+      border-radius: 11px;
+      padding: 9px 15px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 8px 16px -5px rgba(22, 163, 74, 0.45);
+      transition: all 0.15s ease;
+    }
+
+    .btn-download-pdf:hover:not(:disabled) {
+      filter: brightness(1.05);
+      transform: translateY(-1px);
+    }
+
+    .remove-card-btn {
+      background: #fff1f2;
+      color: var(--danger);
+      border: 1px solid #fecdd3;
+      border-radius: 11px;
+      padding: 9px 12px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .remove-card-btn:hover:not(:disabled) {
+      background: #ffe4e6;
+    }
+
+    .pdf-hero-footer {
+      margin-top: 16px;
+      padding: 12px 15px;
+      border-radius: 14px;
+      background: rgba(241, 245, 249, 0.9);
+      border: 1px solid #e2e8f0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #334155;
+    }
+
+    .footer-progress-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex: 1;
+      max-width: 280px;
+    }
+
+    .mini-progress {
+      flex: 1;
+      height: 8px;
+      background: #cbd5e1;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .mini-progress-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #2563eb, #06b6d4);
+      transition: width 0.15s ease;
+    }
+
+    .pdf-hero-card.status-done .mini-progress-bar {
+      background: linear-gradient(90deg, #16a34a, #22c55e);
+    }
+
+    .progress-pct-text {
+      font-size: 12px;
+      font-weight: 700;
+      color: #475569;
+      min-width: 36px;
+      text-align: right;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="workspace-split" id="workspaceSplit">
+      <div class="left-column">
+        <div class="main-card">
+          <span class="badge">Batch PDF Compressor</span>
+          <h2>PDF Compressor</h2>
+
+          <div class="field">
+            <label class="field-label" for="pdfFiles">PDF Files</label>
+            <div class="dropzone" id="dropzone">
+              <input type="file" id="pdfFiles" accept="application/pdf,.pdf" multiple />
+              <p class="dropzone-title">Drop PDF files here or click to browse</p>
+              <span class="dropzone-tag">Multiple PDFs</span>
+            </div>
+          </div>
+
+          <div class="controls-grid">
+            <div>
+              <label class="field-label" for="qualityMode">Compression Level</label>
+              <select id="qualityMode">
+                <option value="low_quality_light" selected>Light Compression (Good Quality)</option>
+                <option value="light_soft">Light Compression (Slightly Smaller Than Good Quality)</option>
+                <option value="light_plus">Light Compression (Slightly Smaller Than Low)</option>
+                <option value="medium">Medium Compression (Balanced)</option>
+                <option value="compact">Compact Compression (Slightly Smaller Than Medium)</option>
+                <option value="high">High Compression (Smallest Size)</option>
+              </select>
+            </div>
+
+            <label class="checkbox-row" for="keepSmallerOriginal" style="margin-top: 22px;">
+              <input type="checkbox" id="keepSmallerOriginal" />
+              <span>Keep original if larger</span>
+            </label>
+          </div>
+
+          <div class="batch-actions">
+            <button id="compressAllBtn" class="primary-btn" disabled>⚡ Compress All</button>
+            <button id="downloadAllPdfsBtn" class="all-pdf-btn" disabled>⬇ Download All</button>
+            <button id="downloadZipBtn" class="zip-btn" disabled>ZIP</button>
+          </div>
+
+          <div class="progress-wrap">
+            <div class="progress-bar" id="progressBar"></div>
+          </div>
+
+          <div class="summary-bar" id="summaryBar">No PDF selected</div>
+        </div>
+
+        <div class="pdf-hero-list" id="pdfHeroList"></div>
+      </div>
+
+      <aside class="side-viewer-panel" id="sideViewerPanel">
+        <div class="viewer-header">
+          <div class="viewer-title-wrap">
+            <span class="viewer-badge" id="viewerBadge">Preview</span>
+            <h3 class="viewer-file-name" id="viewerFileName">PDF Preview</h3>
+          </div>
+          <div class="viewer-controls">
+            <button type="button" class="viewer-switch-btn" id="viewCompressedBtn">Compressed</button>
+            <button type="button" class="viewer-switch-btn" id="viewOriginalBtn">Original</button>
+            <button type="button" class="viewer-close-btn" id="closeViewerBtn">✕ Close</button>
+          </div>
+        </div>
+        <div class="viewer-frame-wrap">
+          <iframe class="viewer-frame" id="sideViewerFrame" title="PDF Preview"></iframe>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc =
+        "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    }
+
+    const QUALITY_PRESETS = {
+      low_quality_light: { scale: 1.35, jpegQuality: 0.85 },
+      light_soft: { scale: 1.25, jpegQuality: 0.78 },
+      light_plus: { scale: 1.15, jpegQuality: 0.70 },
+      medium: { scale: 0.95, jpegQuality: 0.52 },
+      compact: { scale: 0.85, jpegQuality: 0.42 },
+      high: { scale: 0.72, jpegQuality: 0.30 }
+    };
+
+    const PAGE_CONCURRENCY = 4;
+    const BATCH_CONCURRENCY = 2;
+
+    const state = {
+      items: [],
+      isBusy: false,
+      activeViewerId: null,
+      activeViewerSource: "compressed",
+      activeViewerUrl: null
+    };
+
+    const els = {
+      workspaceSplit: document.getElementById("workspaceSplit"),
+      sideViewerPanel: document.getElementById("sideViewerPanel"),
+      viewerBadge: document.getElementById("viewerBadge"),
+      viewerFileName: document.getElementById("viewerFileName"),
+      viewCompressedBtn: document.getElementById("viewCompressedBtn"),
+      viewOriginalBtn: document.getElementById("viewOriginalBtn"),
+      closeViewerBtn: document.getElementById("closeViewerBtn"),
+      sideViewerFrame: document.getElementById("sideViewerFrame"),
+      dropzone: document.getElementById("dropzone"),
+      pdfFiles: document.getElementById("pdfFiles"),
+      qualityMode: document.getElementById("qualityMode"),
+      keepSmallerOriginal: document.getElementById("keepSmallerOriginal"),
+      compressAllBtn: document.getElementById("compressAllBtn"),
+      downloadAllPdfsBtn: document.getElementById("downloadAllPdfsBtn"),
+      downloadZipBtn: document.getElementById("downloadZipBtn"),
+      progressBar: document.getElementById("progressBar"),
+      summaryBar: document.getElementById("summaryBar"),
+      pdfHeroList: document.getElementById("pdfHeroList")
+    };
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function formatBytes(bytes) {
+      if (!bytes && bytes !== 0) return "0 B";
+      const units = ["B", "KB", "MB", "GB"];
+      const i = Math.min(units.length - 1, Math.floor(Math.log(bytes || 1) / Math.log(1024)));
+      return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 2)} ${units[i]}`;
+    }
+
+    function updateBatchButtons() {
+      const hasItems = state.items.length > 0;
+      const readyCount = state.items.filter(i => Boolean(i.outputBlob)).length;
+      els.compressAllBtn.disabled = state.isBusy || !hasItems;
+      els.downloadAllPdfsBtn.disabled = state.isBusy || readyCount === 0;
+      els.downloadZipBtn.disabled = state.isBusy || readyCount === 0;
+
+      if (!hasItems) {
+        els.summaryBar.textContent = "No PDF selected";
+      } else {
+        els.summaryBar.textContent = `${state.items.length} PDF${state.items.length === 1 ? "" : "s"} • ${readyCount} Ready`;
+      }
+    }
+
+    function setOverallProgress(pct) {
+      els.progressBar.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    }
+
+    function syncSingleCardProgress(item) {
+      const card = els.pdfHeroList.querySelector(`[data-card-id="${item.id}"]`);
+      if (!card) return;
+      const bar = card.querySelector("[data-role='mini-bar']");
+      const pctText = card.querySelector("[data-role='pct-text']");
+      const statusPill = card.querySelector("[data-role='status-pill']");
+      if (bar) bar.style.width = `${item.progress}%`;
+      if (pctText) pctText.textContent = `${item.progress}%`;
+      if (statusPill) statusPill.textContent = item.statusText;
+    }
+
+    function addPdfFiles(fileList) {
+      const files = Array.from(fileList || []).filter(
+        f => f.type === "application/pdf" || /\.pdf$/i.test(f.name)
+      );
+      if (!files.length) return;
+
+      for (const file of files) {
+        state.items.push({
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          file,
+          status: "queued",
+          statusText: "Queued",
+          progress: 0,
+          outputBlob: null,
+          errorMsg: ""
+        });
+      }
+
+      renderHeroCards();
+      updateBatchButtons();
+    }
+
+    function removeItem(itemId) {
+      if (state.isBusy) return;
+      if (state.activeViewerId === itemId) {
+        closeSideViewer();
+      }
+      state.items = state.items.filter(i => i.id !== itemId);
+      renderHeroCards();
+      updateBatchButtons();
+    }
+
+    function openSideViewer(item, preferredSource = "compressed") {
+      if (!item) return;
+      if (state.activeViewerUrl) {
+        URL.revokeObjectURL(state.activeViewerUrl);
+        state.activeViewerUrl = null;
+      }
+
+      const hasCompressed = Boolean(item.outputBlob);
+      const sourceToUse = preferredSource === "original" || !hasCompressed
+        ? "original"
+        : "compressed";
+
+      const blobToShow = sourceToUse === "compressed" ? item.outputBlob : item.file;
+      const url = URL.createObjectURL(blobToShow);
+
+      state.activeViewerId = item.id;
+      state.activeViewerSource = sourceToUse;
+      state.activeViewerUrl = url;
+
+      if (sourceToUse === "compressed") {
+        els.viewerBadge.textContent = `Compressed • ${formatBytes(blobToShow.size)}`;
+        els.viewerBadge.classList.add("compressed-mode");
+      } else {
+        els.viewerBadge.textContent = `Original • ${formatBytes(item.file.size)}`;
+        els.viewerBadge.classList.remove("compressed-mode");
+      }
+
+      els.viewCompressedBtn.disabled = !hasCompressed;
+      els.viewCompressedBtn.classList.toggle("active", sourceToUse === "compressed");
+      els.viewOriginalBtn.classList.toggle("active", sourceToUse === "original");
+
+      els.viewerFileName.textContent = item.file.name;
+      els.sideViewerFrame.src = url;
+      els.sideViewerPanel.classList.add("active");
+      els.workspaceSplit.classList.add("has-viewer");
+      renderHeroCards();
+    }
+
+    function closeSideViewer() {
+      if (state.activeViewerUrl) {
+        URL.revokeObjectURL(state.activeViewerUrl);
+        state.activeViewerUrl = null;
+      }
+      state.activeViewerId = null;
+      state.activeViewerSource = "compressed";
+      els.sideViewerFrame.src = "about:blank";
+      els.sideViewerPanel.classList.remove("active");
+      els.workspaceSplit.classList.remove("has-viewer");
+      renderHeroCards();
+    }
+
+    async function renderPageToCanvas(pdfDoc, pageNum, scale) {
+      const page = await pdfDoc.getPage(pageNum);
+      const viewport = page.getViewport({ scale });
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d", { alpha: false });
+      canvas.width = Math.round(viewport.width);
+      canvas.height = Math.round(viewport.height);
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      page.cleanup();
+      return canvas;
+    }
+
+    function buildPdfFromCanvases(canvases, jpegQuality) {
+      const { jsPDF } = window.jspdf;
+      let doc = null;
+
+      for (let i = 0; i < canvases.length; i++) {
+        const canvas = canvases[i];
+        const imgData = canvas.toDataURL("image/jpeg", jpegQuality);
+        const orientation = canvas.width > canvas.height ? "l" : "p";
+        const ptWidth = (canvas.width * 72) / 96;
+        const ptHeight = (canvas.height * 72) / 96;
+
+        if (!doc) {
+          doc = new jsPDF({
+            orientation,
+            unit: "pt",
+            format: [ptWidth, ptHeight],
+            compress: true
+          });
+        } else {
+          doc.addPage([ptWidth, ptHeight], orientation);
+        }
+
+        doc.addImage(imgData, "JPEG", 0, 0, ptWidth, ptHeight, undefined, "FAST");
+      }
+
+      return doc ? doc.output("blob") : null;
+    }
+
+    function releaseCanvases(canvases) {
+      for (const c of canvases) {
+        if (c) {
+          c.width = 0;
+          c.height = 0;
+        }
+      }
+    }
+
+    async function renderAllPagesAtScale(pdfDoc, scale, onPageDone) {
+      const totalPages = pdfDoc.numPages;
+      const canvases = new Array(totalPages);
+      let completedCount = 0;
+
+      for (let start = 1; start <= totalPages; start += PAGE_CONCURRENCY) {
+        const batch = [];
+        for (let p = start; p < start + PAGE_CONCURRENCY && p <= totalPages; p++) {
+          batch.push(
+            renderPageToCanvas(pdfDoc, p, scale).then(canvas => {
+              canvases[p - 1] = canvas;
+              completedCount++;
+              if (onPageDone) onPageDone(completedCount, totalPages);
+            })
+          );
+        }
+        await Promise.all(batch);
+      }
+
+      return canvases;
+    }
+
+    async function compressSingleItem(item) {
+      if (!window.pdfjsLib || !window.jspdf) {
+        throw new Error("PDF library failed to load.");
+      }
+
+      const mode = els.qualityMode.value;
+      const preset = QUALITY_PRESETS[mode] || QUALITY_PRESETS.medium;
+
+      item.status = "working";
+      item.statusText = "Compressing...";
+      item.errorMsg = "";
+      item.progress = 10;
+      renderHeroCards();
+
+      const arrayBuffer = await item.file.arrayBuffer();
+      const pdfDoc = await pdfjsLib.getDocument({
+        data: arrayBuffer,
+        disableAutoFetch: true,
+        disableStream: true
+      }).promise;
+
+      let compressedBlob = null;
+      let canvases = null;
+      try {
+        canvases = await renderAllPagesAtScale(pdfDoc, preset.scale, (done, total) => {
+          item.progress = Math.round(10 + (done / total) * 75);
+          item.statusText = `${done}/${total}`;
+          syncSingleCardProgress(item);
+        });
+        compressedBlob = buildPdfFromCanvases(canvases, preset.jpegQuality) || item.file;
+      } finally {
+        if (canvases) releaseCanvases(canvases);
+      }
+
+      item.progress = 92;
+      syncSingleCardProgress(item);
+
+      if (els.keepSmallerOriginal.checked && compressedBlob.size >= item.file.size) {
+        item.outputBlob = item.file;
+        item.statusText = "Original Kept";
+      } else {
+        item.outputBlob = compressedBlob;
+        const savedPct = Math.max(0, Math.round((1 - compressedBlob.size / item.file.size) * 100));
+        item.statusText = `${formatBytes(compressedBlob.size)} (${savedPct}% smaller)`;
+      }
+
+      item.status = "done";
+      item.progress = 100;
+      renderHeroCards();
+      updateBatchButtons();
+
+      if (state.activeViewerId === item.id) {
+        openSideViewer(item, "compressed");
+      }
+    }
+
+    async function compressSpecificItems(targetItems) {
+      if (state.isBusy || !targetItems.length) return;
+      state.isBusy = true;
+      updateBatchButtons();
+      setOverallProgress(0);
+
+      let finishedFiles = 0;
+      for (let i = 0; i < targetItems.length; i += BATCH_CONCURRENCY) {
+        const fileBatch = targetItems.slice(i, i + BATCH_CONCURRENCY);
+        await Promise.all(
+          fileBatch.map(async item => {
+            try {
+              await compressSingleItem(item);
+            } catch (err) {
+              item.status = "error";
+              item.statusText = "Error";
+              item.errorMsg = err.message || "Error";
+              renderHeroCards();
+            } finally {
+              finishedFiles++;
+              setOverallProgress((finishedFiles / targetItems.length) * 100);
+            }
+          })
+        );
+      }
+
+      state.isBusy = false;
+      renderHeroCards();
+      updateBatchButtons();
+    }
+
+    async function compressAllItems() {
+      await compressSpecificItems(state.items);
+    }
+
+    function triggerBlobDownload(blob, filename) {
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename || "compressed.pdf";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    }
+
+    async function downloadAllPdfsDirectly() {
+      const readyItems = state.items.filter(i => Boolean(i.outputBlob));
+      if (!readyItems.length || state.isBusy) return;
+
+      state.isBusy = true;
+      updateBatchButtons();
+
+      for (let i = 0; i < readyItems.length; i++) {
+        const item = readyItems[i];
+        triggerBlobDownload(item.outputBlob, item.file.name);
+        els.summaryBar.textContent = `Downloading ${i + 1}/${readyItems.length}`;
+        await new Promise(r => setTimeout(r, 150));
+      }
+
+      state.isBusy = false;
+      updateBatchButtons();
+    }
+
+    async function downloadAsZip() {
+      const readyItems = state.items.filter(i => Boolean(i.outputBlob));
+      if (!readyItems.length || !window.JSZip || state.isBusy) return;
+
+      state.isBusy = true;
+      updateBatchButtons();
+      els.summaryBar.textContent = "Creating ZIP...";
+
+      try {
+        const zip = new JSZip();
+        for (const item of readyItems) {
+          zip.file(item.file.name, item.outputBlob);
+        }
+        const zipBlob = await zip.generateAsync({ type: "blob" });
+        triggerBlobDownload(zipBlob, "Compressed_PDFs.zip");
+        els.summaryBar.textContent = `ZIP Ready (${readyItems.length})`;
+      } catch (err) {
+        els.summaryBar.textContent = err.message;
+      }
+
+      state.isBusy = false;
+      updateBatchButtons();
+    }
+
+    function renderHeroCards() {
+      if (!state.items.length) {
+        els.pdfHeroList.innerHTML = "";
+        return;
+      }
+
+      els.pdfHeroList.innerHTML = state.items
+        .map(item => {
+          const isViewing = state.activeViewerId === item.id;
+          const isCompressedReady = Boolean(item.outputBlob);
+          const statusClass =
+            item.status === "done"
+              ? "status-done"
+              : item.status === "error"
+                ? "status-error"
+                : "";
+
+          const pillClass =
+            item.status === "done"
+              ? "done"
+              : item.status === "working"
+                ? "working"
+                : item.status === "error"
+                  ? "error"
+                  : "";
+
+          const savedPct = isCompressedReady && item.file.size > 0
+            ? Math.max(0, Math.round((1 - item.outputBlob.size / item.file.size) * 100))
+            : 0;
+
+          const sizeInfo = isCompressedReady
+            ? `${formatBytes(item.file.size)} → <strong>${formatBytes(item.outputBlob.size)}</strong>`
+            : formatBytes(item.file.size);
+
+          const savedBadgeHtml = isCompressedReady && item.outputBlob !== item.file
+            ? `<span class="pill saved-badge">-${savedPct}%</span>`
+            : "";
+
+          const downloadBtnHtml = isCompressedReady
+            ? `<button type="button" class="btn-download-pdf" data-action="download" data-id="${item.id}" ${state.isBusy ? "disabled" : ""}>⬇ Download</button>`
+            : "";
+
+          const footerText = item.errorMsg
+            ? escapeHtml(item.errorMsg)
+            : isCompressedReady
+              ? (item.outputBlob === item.file ? "Original" : "Compressed")
+              : "Ready";
+
+          return `
+            <div class="pdf-hero-card ${statusClass} ${isViewing ? "viewing-active" : ""}" data-card-id="${item.id}">
+              <div class="pdf-hero-top">
+                <div class="pdf-hero-info">
+                  <div class="pdf-icon">PDF<span>FILE</span></div>
+                  <div>
+                    <h3 class="pdf-title">${escapeHtml(item.file.name)}</h3>
+                    <div class="pdf-meta-pills">
+                      <span class="pill">${sizeInfo}</span>
+                      ${savedBadgeHtml}
+                      <span class="pill ${pillClass}" data-role="status-pill">${escapeHtml(item.statusText)}</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="pdf-side-actions">
+                  <button type="button" class="btn-view-pdf" data-action="view" data-id="${item.id}">${isViewing ? "👁 Viewing" : "👁 Preview"}</button>
+                  <button type="button" class="btn-single-compress" data-action="compress" data-id="${item.id}" ${state.isBusy ? "disabled" : ""}>⚡ Compress</button>
+                  ${downloadBtnHtml}
+                  <button type="button" class="remove-card-btn" data-action="remove" data-id="${item.id}" ${state.isBusy ? "disabled" : ""}>✕</button>
+                </div>
+              </div>
+              <div class="pdf-hero-footer">
+                <span>${footerText}</span>
+                <div class="footer-progress-wrap">
+                  <div class="mini-progress">
+                    <div class="mini-progress-bar" data-role="mini-bar" style="width: ${item.progress}%"></div>
+                  </div>
+                  <span class="progress-pct-text" data-role="pct-text">${item.progress}%</span>
+                </div>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    els.dropzone.addEventListener("click", () => els.pdfFiles.click());
+
+    els.pdfFiles.addEventListener("change", e => {
+      addPdfFiles(e.target.files);
+      e.target.value = "";
+    });
+
+    ["dragenter", "dragover"].forEach(evtName => {
+      els.dropzone.addEventListener(evtName, e => {
+        e.preventDefault();
+        e.stopPropagation();
+        els.dropzone.classList.add("drag-over");
+      });
+    });
+
+    ["dragleave", "drop"].forEach(evtName => {
+      els.dropzone.addEventListener(evtName, e => {
+        e.preventDefault();
+        e.stopPropagation();
+        els.dropzone.classList.remove("drag-over");
+      });
+    });
+
+    els.dropzone.addEventListener("drop", e => {
+      const files = e.dataTransfer && e.dataTransfer.files;
+      if (files && files.length) {
+        addPdfFiles(files);
+      }
+    });
+
+    els.pdfHeroList.addEventListener("click", e => {
+      const btn = e.target.closest("button[data-action][data-id]");
+      if (!btn) return;
+      const action = btn.getAttribute("data-action");
+      const id = btn.getAttribute("data-id");
+      const item = state.items.find(i => i.id === id);
+      if (!item) return;
+
+      if (action === "view") {
+        if (state.activeViewerId === item.id) {
+          closeSideViewer();
+        } else {
+          openSideViewer(item, "compressed");
+        }
+      } else if (action === "compress") {
+        compressSpecificItems([item]);
+      } else if (action === "download" && item.outputBlob) {
+        triggerBlobDownload(item.outputBlob, item.file.name);
+      } else if (action === "remove") {
+        removeItem(item.id);
+      }
+    });
+
+    els.viewCompressedBtn.addEventListener("click", () => {
+      const item = state.items.find(i => i.id === state.activeViewerId);
+      if (item && item.outputBlob) openSideViewer(item, "compressed");
+    });
+
+    els.viewOriginalBtn.addEventListener("click", () => {
+      const item = state.items.find(i => i.id === state.activeViewerId);
+      if (item) openSideViewer(item, "original");
+    });
+
+    els.compressAllBtn.addEventListener("click", compressAllItems);
+    els.downloadAllPdfsBtn.addEventListener("click", downloadAllPdfsDirectly);
+    els.downloadZipBtn.addEventListener("click", downloadAsZip);
+    els.closeViewerBtn.addEventListener("click", closeSideViewer);
+
+    updateBatchButtons();
+  </script>
+</body>
+</html>
